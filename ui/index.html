@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Resource Monitor</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="chart.umd.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#141e30"/><polyline points="5,19 11,19 14,10 18,24 21,15 27,15" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <div class="title">Resource Monitor</div>
+        <div class="muted small" id="sysline">Detecting hardware…</div>
+      </div>
+    </div>
+    <button class="ghost" id="open-folder" title="Open the folder where sessions are saved">Open data folder</button>
+  </header>
+
+  <div class="layout">
+    <main>
+      <!-- Setup (idle) -->
+      <section class="panel" id="setup">
+        <div class="row between">
+          <div class="segmented" role="tablist">
+            <button data-mode="system" class="active">Whole system</button>
+            <button data-mode="process">Single process</button>
+          </div>
+          <label class="inline muted">Sample every
+            <select id="interval">
+              <option value="500">0.5 s</option>
+              <option value="1000" selected>1 s</option>
+              <option value="2000">2 s</option>
+              <option value="5000">5 s</option>
+              <option value="10000">10 s</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="process-setup" hidden>
+          <div class="row gap">
+            <input id="search" type="search" placeholder="Search by name or PID (e.g. chrome.exe)" autocomplete="off">
+            <button class="ghost" id="refresh">Refresh</button>
+          </div>
+          <div class="proc-list">
+            <table>
+              <thead><tr><th>Process</th><th class="num">PID</th><th class="num">CPU</th><th class="num">Memory</th></tr></thead>
+              <tbody id="proc-rows"></tbody>
+            </table>
+          </div>
+          <div id="target-box" class="target muted">Select a process from the list.</div>
+          <div class="options">
+            <label><input type="radio" name="track" value="name" checked> Every process with this name <span class="muted">(picks it up again if it restarts)</span></label>
+            <label><input type="radio" name="track" value="pid"> Only this PID</label>
+            <label><input type="checkbox" id="children" checked> Include child processes</label>
+            <label><input type="checkbox" id="stop-on-exit"> Stop the session when the process exits</label>
+          </div>
+        </div>
+
+        <div class="row between start-row">
+          <div class="muted small" id="setup-hint">Records CPU, RAM, GPU, VRAM, NPU, disk and network for the whole computer.</div>
+          <button class="primary" id="start">● Start session</button>
+        </div>
+        <div class="error" id="error" hidden></div>
+      </section>
+
+      <!-- Recording -->
+      <section class="panel recording" id="recording" hidden>
+        <div class="row between">
+          <div>
+            <div class="rec"><span class="dot"></span> Recording <span id="rec-target"></span></div>
+            <div class="muted small" id="rec-detail"></div>
+          </div>
+          <div class="row gap">
+            <div class="elapsed" id="elapsed">0:00</div>
+            <button class="stop" id="stop">■ Stop &amp; create report</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="tiles" id="tiles"></section>
+
+      <section class="charts">
+        <div class="panel"><h3>Usage (%)</h3><div class="chart-box"><canvas id="chart-usage"></canvas></div></div>
+        <div class="panel"><h3>Memory (GB)</h3><div class="chart-box"><canvas id="chart-memory"></canvas></div></div>
+      </section>
+    </main>
+
+    <aside class="panel">
+      <div class="row between"><h3>Past sessions</h3><button class="ghost small" id="reload-sessions">↻</button></div>
+      <div id="sessions" class="sessions"><div class="muted small">No sessions yet.</div></div>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

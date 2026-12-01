@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1b2330; --muted: #5d6878; --line: #e2e6ec;
+    --accent: #0284c7; --good: #16a34a; --warn: #d97706; --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f141b; --panel: #171e28; --text: #e6ebf2; --muted: #93a0b3; --line: #273142; --accent: #38bdf8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 32px 0 12px; }
+  .sub { color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 20px; }
+  .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .card .value { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .card .extra { color: var(--muted); font-size: 12px; }
+  .info { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 24px; }
+  .info div span { color: var(--muted); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 12px; }
+  @media (max-width: 600px) { .charts { grid-template-columns: 1fr; } }
+  .chart h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .chart .box { position: relative; height: 230px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child, td.name { text-align: left; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  tr.group td { text-align: left; font-weight: 600; padding-top: 14px; color: var(--accent); border-bottom: none; }
+  .scroll { overflow-x: auto; }
+  .tops { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <div class="sub" id="subtitle"></div>
+  <div class="cards" id="cards"></div>
+
+  <h2>Computer</h2>
+  <div class="panel info" id="info"></div>
+
+  <h2>Over time</h2>
+  <div class="charts" id="charts"></div>
+
+  <h2>Average load per logical processor</h2>
+  <div class="panel chart"><div class="box" style="height:200px"><canvas id="cores"></canvas></div></div>
+
+  <h2>Summary statistics</h2>
+  <div class="panel scroll"><table id="stats"></table>
+    <div class="note">P95: 95% of samples were at or below this value. Process figures only count samples where the process was running.</div>
+  </div>
+
+  <div id="procs"></div>
+
+  <footer id="footer"></footer>
+</main>
+<script>__CHART_JS__</script>
+<script>
+const D = __REPORT_DATA__;
+const M = D.meta;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function fmt(v, unit) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  if (unit === "MB") return v >= 1024 ? (v / 1024).toFixed(2) + " GB" : v.toFixed(0) + " MB";
+  if (unit === "%") return v.toFixed(1) + "%";
+  if (unit === "MHz") return v >= 1000 ? (v / 1000).toFixed(2) + " GHz" : v.toFixed(0) + " MHz";
+  if (unit === "MB/s" || unit === "Mbit/s") return v.toFixed(2) + " " + unit;
+  return v.toFixed(0);
+}
+function dur(s) {
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + "h " : "") + (h || m ? m + "m " : "") + sec + "s";
+}
+function stat(group, label) {
+  return D.stats.find((s) => s.group.startsWith(group) && s.label === label);
+}
+
+// Header
+$("title").textContent = M.mode === "process"
+  ? "Process report: " + M.target.name
+  : "Whole-system report";
+$("subtitle").textContent = `${M.started_at} → ${M.ended_at} · ${dur(M.duration_s)} · ${M.samples} samples every ${M.interval_ms / 1000}s · ${M.end_reason}`;
+
+// Headline cards
+const cards = [];
+function card(label, s, extra) {
+  if (!s) return;
+  cards.push(`<div class="panel card"><div class="label">${esc(label)}</div><div class="value">${fmt(s.avg, s.unit)}</div>
+    <div class="extra">avg · peak ${fmt(s.max, s.unit)}${extra ? " · " + esc(extra) : ""}</div></div>`);
+}
+if (M.mode === "process") {
+  card("Process CPU", stat("Process", "CPU usage (% of whole CPU)"));
+  card("Process RAM", stat("Process", "RAM – working set"));
+  card("Process GPU", stat("Process", "GPU usage"));
+  card("Process VRAM", stat("Process", "GPU dedicated memory"));
+  card("Process shared GPU mem", stat("Process", "GPU shared memory"));
+  card("Process NPU", stat("Process", "NPU usage"));
+  card("Process NPU memory", stat("Process", "NPU memory"));
+}
+card("System CPU", stat("CPU", "CPU usage"));
+const ramPct = D.stats.find((s) => s.group === "Memory" && s.unit === "%");
+card("System RAM", stat("Memory", "RAM used"), ramPct ? "peak " + fmt(ramPct.max, "%") : "");
+M.system.gpus.forEach((g, i) => {
+  card(`GPU ${i}`, stat(`GPU ${i} `, "GPU usage"), g.name);
+  card(`GPU ${i} VRAM`, stat(`GPU ${i} `, "Dedicated memory (VRAM)"), "of " + fmt(g.dedicated_total_mb, "MB"));
+  card(`GPU ${i} shared mem`, stat(`GPU ${i} `, "Shared GPU memory"), "of " + fmt(g.shared_total_mb, "MB"));
+});
+const NPUS = M.system.npus || [];
+NPUS.forEach((n, i) => {
+  card(`NPU ${i}`, stat(`NPU ${i} `, "NPU usage"), n.name);
+  card(`NPU ${i} memory`, stat(`NPU ${i} `, "NPU memory"), "of " + fmt(n.dedicated_total_mb + n.shared_total_mb, "MB"));
+});
+card("Disk read", stat("Disk", "Read"));
+card("Disk write", stat("Disk", "Write"));
+card("Network down", stat("Network", "Download"));
+card("Network up", stat("Network", "Upload"));
+$("cards").innerHTML = cards.join("");
+
+// Computer info
+const S = M.system;
+const info = [
+  ["Computer", S.computer], ["Windows", S.os], ["CPU", S.cpu],
+  ["Cores", `${S.physical_cores} physical / ${S.logical_cores} logical`],
+  ["RAM", fmt(S.ram_total_mb, "MB")],
+  ...S.gpus.map((g, i) => [`GPU ${i}`, `${g.name} (${fmt(g.dedicated_total_mb, "MB")} dedicated, ${fmt(g.shared_total_mb, "MB")} shared)`]),
+  ...NPUS.map((n, i) => [`NPU ${i}`, `${n.name} (${fmt(n.dedicated_total_mb + n.shared_total_mb, "MB")} memory)`]),
+];
+if (M.target) info.push(["Monitored", `${M.target.name}${M.target.by_name ? " (all processes with this name)" : " (PID " + M.target.pid + ")"}${M.target.include_children ? ", including child processes" : ""}`]);
+$("info").innerHTML = info.map(([k, v]) => `<div><span>${esc(k)}:</span> ${esc(v)}</div>`).join("");
+
+// Charts
+const css = getComputedStyle(document.documentElement);
+Chart.defaults.color = css.getPropertyValue("--muted").trim();
+Chart.defaults.borderColor = css.getPropertyValue("--line").trim();
+Chart.defaults.font.family = '"Segoe UI", system-ui, sans-serif';
+const palette = ["#0ea5e9", "#f97316", "#22c55e", "#a855f7", "#eab308", "#ef4444"];
+const labels = D.t.map((t) => dur(t));
+
+D.charts.forEach((c) => {
+  const datasets = c.series
+    .filter((s) => D.series[s.key] && D.series[s.key].some((v) => v !== null))
+    .map((s, i) => ({
+      label: s.label, data: D.series[s.key], borderColor: palette[i % palette.length],
+      backgroundColor: palette[i % palette.length] + "22", borderWidth: 1.5, pointRadius: 0,
+      fill: i === 0, tension: 0.2, spanGaps: false,
+    }));
+  if (!datasets.length) return;
+  const el = document.createElement("div");
+  el.className = "panel chart";
+  el.innerHTML = `<h3>${esc(c.title)}</h3><div class="box"><canvas></canvas></div>`;
+  $("charts").appendChild(el);
+  new Chart(el.querySelector("canvas"), {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      animation: false, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      scales: {
+        x: { ticks: { maxTicksLimit: 8, autoSkip: true } },
+        y: { beginAtZero: true, max: c.max ?? undefined, ticks: { callback: (v) => fmt(v, c.unit) } },
+      },
+      plugins: {
+        legend: { display: datasets.length > 1, labels: { boxWidth: 12 } },
+        tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmt(ctx.parsed.y, c.unit)}` } },
+      },
+    },
+  });
+});
+
+new Chart($("cores"), {
+  type: "bar",
+  data: { labels: D.cores.map((_, i) => "CPU " + i), datasets: [{ data: D.cores, backgroundColor: "#0ea5e9" }] },
+  options: {
+    animation: false, maintainAspectRatio: false,
+    scales: { y: { beginAtZero: true, max: 100, ticks: { callback: (v) => v + "%" } } },
+    plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => fmt(ctx.parsed.y, "%") } } },
+  },
+});
+
+// Statistics table
+let rows = `<tr><th>Metric</th><th>Min</th><th>Average</th><th>P95</th><th>Peak</th></tr>`;
+let group = null;
+for (const s of D.stats) {
+  if (s.group !== group) { group = s.group; rows += `<tr class="group"><td colspan="5">${esc(group)}</td></tr>`; }
+  rows += `<tr><td>${esc(s.label)}</td><td>${fmt(s.min, s.unit)}</td><td>${fmt(s.avg, s.unit)}</td><td>${fmt(s.p95, s.unit)}</td><td>${fmt(s.max, s.unit)}</td></tr>`;
+}
+$("stats").innerHTML = rows;
+
+// Process tables
+function procTable(title, list, note) {
+  if (!list.length) return "";
+  const npu = NPUS.length > 0;
+  const body = list.map((p) => `<tr><td class="name">${esc(p.name)}</td><td>${p.pid}</td>
+    <td>${fmt(p.avg_cpu, "%")}</td><td>${fmt(p.max_cpu, "%")}</td><td>${fmt(p.max_ram, "MB")}</td>
+    <td>${fmt(p.avg_gpu, "%")}</td><td>${fmt(p.vram_max, "MB")}</td>${npu ? `<td>${fmt(p.avg_npu, "%")}</td>` : ""}<td>${fmt(p.io_mb, "MB")}</td></tr>`).join("");
+  return `<div class="panel scroll"><h3 style="margin:0 0 8px;font-size:14px">${esc(title)}</h3><table>
+    <tr><th>Process</th><th>PID</th><th>Avg CPU</th><th>Peak CPU</th><th>Peak RAM</th><th>Avg GPU</th><th>Peak GPU mem</th>${npu ? "<th>Avg NPU</th>" : ""}<th>Total I/O</th></tr>
+    ${body}</table>${note ? `<div class="note">${esc(note)}</div>` : ""}</div>`;
+}
+if (M.mode === "process") {
+  $("procs").innerHTML = `<h2>Processes in the monitored group</h2>` +
+    procTable(`${D.members.length} process(es) seen during the session`, D.members, "Averages are over the whole session. GPU memory is dedicated + shared.");
+} else {
+  $("procs").innerHTML = `<h2>Top processes</h2><div class="tops">` +
+    procTable("By average CPU", D.top.cpu) + procTable("By peak RAM", D.top.ram) + procTable("By average GPU", D.top.gpu) +
+    procTable("By average NPU", D.top.npu || []) + `</div>`;
+}
+
+$("footer").innerHTML = `Generated by Resource Monitor ${esc(S.app_version)} · Raw data: samples.csv in ${esc(M.dir)}`;
+</script>
+</body>
+</html>
